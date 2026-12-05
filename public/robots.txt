@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Host: https://venuq.in
+Sitemap: https://venuq.in/sitemap.xml

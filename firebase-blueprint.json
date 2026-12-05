@@ -1,0 +1,412 @@
+{
+  "entities": {
+    "HotelUnit": {
+      "title": "HotelUnit",
+      "description": "Multi-tenant hotel property unit isolated by unique Unit Code (e.g. TN01, KA01, SM00).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 12, "pattern": "^[A-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "isSampleUnit": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "status", "ownerUid", "createdAt"]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Verified staff identity and RBAC role assignment across the 5 tiers and 12 hotel departments.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["SuperAdmin", "Admin", "Editor", "Commenter", "Collaborator"] },
+        "department": {
+          "type": "string",
+          "enum": [
+            "CONSULTANT",
+            "MANAGEMENT",
+            "IT_OPS",
+            "BANQUET_SALES",
+            "FRONT_OFFICE",
+            "STORES",
+            "ACCOUNTS",
+            "SECURITY_PARKING",
+            "KITCHEN_PRODUCTION",
+            "FB_SERVICE",
+            "HOUSEKEEPING",
+            "ENGINEERING"
+          ]
+        },
+        "assignedUnitCode": { "type": "string", "maxLength": 12 },
+        "authorizedUnits": { "type": "array", "description": "Authorized property unit codes for cross-property view access." },
+        "editableUnits": { "type": "array", "description": "Authorized property unit codes permitted for mutations." },
+        "isTierOverridden": { "type": "boolean", "description": "True when role tier was manually overridden above or below department preset." },
+        "roleTemplateId": { "type": "string", "maxLength": 128 },
+        "roleTemplateName": { "type": "string", "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "rights": { "type": "object" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "name", "role", "department", "assignedUnitCode"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated staff PII (email, mobile phone, quick PIN) restricted to profile owner and authorized Admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "pin": { "type": "string", "maxLength": 12 }
+      },
+      "required": ["uid", "email"]
+    },
+    "VenueHall": {
+      "title": "VenueHall",
+      "description": "Banquet hall or outdoor lawn venue with layouts, minimum guarantees, and rental pricing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "defaultMg": { "type": "number" },
+        "maxCapacity": { "type": "number" },
+        "baseRental": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Inactive", "Maintenance"] }
+      },
+      "required": ["id", "unitCode", "name", "status"]
+    },
+    "Enquiry": {
+      "title": "Enquiry",
+      "description": "Core banquet enquiry, booking reservation, Function Prospectus operational sheet, and department sign-offs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "refNo": { "type": "string", "maxLength": 32 },
+        "enquiryDate": { "type": "string", "maxLength": 20 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "guestName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "hallId": { "type": "string", "maxLength": 128 },
+        "hallName": { "type": "string", "maxLength": 120 },
+        "session": { "type": "string", "maxLength": 40 },
+        "gPax": { "type": "number" },
+        "expPax": { "type": "number" },
+        "status": { "type": "string", "maxLength": 64 },
+        "finalStatus": {
+          "type": "string",
+          "enum": ["Tentative", "Exclusive Lock", "Confirmed", "Completed", "Archived", "Postponed", "Cancelled"]
+        },
+        "isFpPublished": { "type": "boolean" },
+        "operationalLogs": { "type": "array", "description": "Bounded Tier 4 operational register entries (arrivals, inventory, billing inputs, movement/valet)." },
+        "executionStatus": { "type": "object", "description": "Tier 5 department floor execution checkpoints (hallSetup, roomCleaning, kitchenProduction, fbService, engineeringAv)." },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "unitCode", "refNo", "eventDate", "guestName", "hallId", "status", "finalStatus"]
+    },
+    "PaymentReceipt": {
+      "title": "PaymentReceipt",
+      "description": "Commercial payment receipt linked to an enquiry. Strictly blocked from Collaborator access.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "enquiryId": { "type": "string", "maxLength": 128 },
+        "receiptNo": { "type": "string", "maxLength": 48 },
+        "amount": { "type": "number" },
+        "settlementMode": { "type": "string", "maxLength": 48 },
+        "date": { "type": "string", "maxLength": 32 },
+        "receivedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "unitCode", "enquiryId", "receiptNo", "amount", "date"]
+    },
+    "TaxInvoice": {
+      "title": "TaxInvoice",
+      "description": "Official GST Tax Invoice generated for a function. Strictly blocked from Collaborator access.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "enquiryId": { "type": "string", "maxLength": 128 },
+        "invoiceNo": { "type": "string", "maxLength": 48 },
+        "totalAmount": { "type": "number" },
+        "invoiceDate": { "type": "string", "maxLength": 64 },
+        "generatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "unitCode", "enquiryId", "invoiceNo", "totalAmount"]
+    },
+    "CashierTally": {
+      "title": "CashierTally",
+      "description": "End-of-day banquet cashier settlement tally. Blocked from Collaborator access.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "date": { "type": "string", "maxLength": 20 },
+        "totalCollection": { "type": "number" },
+        "reconciled": { "type": "boolean" }
+      },
+      "required": ["id", "unitCode", "date", "totalCollection"]
+    },
+    "NightAuditRecord": {
+      "title": "NightAuditRecord",
+      "description": "Sealed Night Audit record locking historical business dates against standard client edits.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 20 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "auditedBy": { "type": "string", "maxLength": 128 },
+        "auditedAt": { "type": "string", "maxLength": 64 },
+        "totalCollections": { "type": "number" }
+      },
+      "required": ["id", "date", "unitCode", "auditedBy", "auditedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time inter-departmental operational chat messages across all 12 departments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "channel": { "type": "string", "maxLength": 64 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderRole": { "type": "string", "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "unitCode", "channel", "senderId", "text", "timestamp"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable operational audit log for compliance, FP revisions, and financial events.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "systemTimestamp": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 100 },
+        "actionType": { "type": "string", "maxLength": 32 },
+        "fieldModified": { "type": "string", "maxLength": 120 },
+        "newValue": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "unitCode", "systemTimestamp", "userId", "actionType"]
+    },
+    "UnitMasterConfig": {
+      "title": "UnitMasterConfig",
+      "description": "Property-level configuration and all 11 Banquet Masters (Event Types, Menus, Inclusions, Lead Sources, Corporate Clients, Handlers, Settlement Modes, Invoice Series, Proforma & Quotation Settings).",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "masterKey": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["unitCode", "masterKey"]
+    },
+    "VendorRecord": {
+      "title": "VendorRecord",
+      "description": "Enterprise Vendor Management directory & security gate passes for decorators, florists, and AV suppliers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "vendorName": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] }
+      },
+      "required": ["id", "unitCode", "vendorName", "category", "status"]
+    },
+    "FinanceLedgerEntry": {
+      "title": "FinanceLedgerEntry",
+      "description": "Enterprise Finance & Treasury GSTR-1 reconciliation and corporate debtor aging entry. Strictly non-Collaborator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "sacCode": { "type": "string", "maxLength": 16 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "unitCode", "amount", "status"]
+    },
+    "HrmRosterEntry": {
+      "title": "HrmRosterEntry",
+      "description": "Enterprise HRM banquet service captain & steward shift roster allocation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "enquiryId": { "type": "string", "maxLength": 128 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "stewardsCount": { "type": "number" }
+      },
+      "required": ["id", "unitCode", "eventDate", "stewardsCount"]
+    },
+    "MaterialIndent": {
+      "title": "MaterialIndent",
+      "description": "Enterprise Material Management kitchen indent, linen count, and tableware requisition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "enquiryId": { "type": "string", "maxLength": 128 },
+        "department": { "type": "string", "maxLength": 48 },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "unitCode", "department", "status"]
+    },
+    "EngineeringChecklist": {
+      "title": "EngineeringChecklist",
+      "description": "Enterprise Engineering & Maintenance HVAC pre-cooling, DG backup, and equipment PM checklist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitCode": { "type": "string", "maxLength": 12 },
+        "hallId": { "type": "string", "maxLength": 128 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "unitCode", "hallId", "status"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Admin-provisioned staff role & department invitation mapped by verified email.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["SuperAdmin", "Admin", "Editor", "Commenter", "Collaborator"] },
+        "department": { "type": "string", "maxLength": 48 },
+        "assignedUnitCode": { "type": "string", "maxLength": 12 },
+        "authorizedUnits": { "type": "array", "description": "Authorized property unit codes for cross-property view access." },
+        "editableUnits": { "type": "array", "description": "Authorized property unit codes permitted for mutations." },
+        "isTierOverridden": { "type": "boolean", "description": "True when role tier was manually overridden from department preset." },
+        "roleTemplateId": { "type": "string", "maxLength": 128 },
+        "roleTemplateName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "email", "username", "name", "role", "department", "assignedUnitCode"]
+    },
+    "RolePresetTemplate": {
+      "title": "RolePresetTemplate",
+      "description": "SuperAdmin-managed preset templates that Unit Managers/GMs must select when creating individual staff roles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 48 },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "baseRole": { "type": "string", "enum": ["Admin", "Editor", "Commenter", "Collaborator"] },
+        "department": { "type": "string", "maxLength": 48 },
+        "rights": { "type": "object" },
+        "isSystemDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "code", "name", "baseRole", "department", "rights", "isActive"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Verified SuperAdmin lookup table."
+    },
+    "/roleTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/RolePresetTemplate" },
+      "description": "SuperAdmin-managed role preset templates enforced during unit staff provisioning."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Admin-provisioned staff invitations enabling zero-trust role binding on Google sign-in."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Verified staff identity, 5-tier role, 12-department assignment, and unit assignment."
+    },
+    "/users/{uid}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII (email, phone, PIN) readable only by profile owner or authorized Admin."
+    },
+    "/units/{unitCode}": {
+      "schema": { "$ref": "#/entities/HotelUnit" },
+      "description": "Multi-tenant hotel property metadata isolated by unique Unit Code."
+    },
+    "/units/{unitCode}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Unit-level staff directory and custom permission overrides."
+    },
+    "/units/{unitCode}/venues/{venueId}": {
+      "schema": { "$ref": "#/entities/VenueHall" },
+      "description": "Banquet halls and outdoor lawns belonging to the property unit."
+    },
+    "/units/{unitCode}/enquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/Enquiry" },
+      "description": "Unit banquet enquiries, reservations, and Function Prospectus sheets."
+    },
+    "/units/{unitCode}/payments/{receiptId}": {
+      "schema": { "$ref": "#/entities/PaymentReceipt" },
+      "description": "Advance and balance payment receipts (strictly blocked for Collaborators)."
+    },
+    "/units/{unitCode}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/TaxInvoice" },
+      "description": "Final GST Tax Invoices (strictly blocked for Collaborators)."
+    },
+    "/units/{unitCode}/cashierTallies/{tallyId}": {
+      "schema": { "$ref": "#/entities/CashierTally" },
+      "description": "Daily cashier tally logs (strictly blocked for Collaborators)."
+    },
+    "/units/{unitCode}/nightAudits/{auditDate}": {
+      "schema": { "$ref": "#/entities/NightAuditRecord" },
+      "description": "Night Audit sealed dates locking historical transactions."
+    },
+    "/units/{unitCode}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time inter-departmental operational chat across all 12 departments."
+    },
+    "/units/{unitCode}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only operational and compliance audit trail."
+    },
+    "/units/{unitCode}/masters/{masterKey}": {
+      "schema": { "$ref": "#/entities/UnitMasterConfig" },
+      "description": "All 11 Property Masters and quotation/proforma configurations."
+    },
+    "/units/{unitCode}/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/VendorRecord" },
+      "description": "Enterprise Vendor Management module (gate passes & empanelled vendors)."
+    },
+    "/units/{unitCode}/financeLedgers/{ledgerId}": {
+      "schema": { "$ref": "#/entities/FinanceLedgerEntry" },
+      "description": "Enterprise Finance & Treasury GSTR-1 and credit aging ledgers (blocked for Collaborators)."
+    },
+    "/units/{unitCode}/hrmRosters/{rosterId}": {
+      "schema": { "$ref": "#/entities/HrmRosterEntry" },
+      "description": "Enterprise HRM banquet steward rosters."
+    },
+    "/units/{unitCode}/materialIndents/{indentId}": {
+      "schema": { "$ref": "#/entities/MaterialIndent" },
+      "description": "Enterprise Material Management indents and linen tracking."
+    },
+    "/units/{unitCode}/engineeringChecklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/EngineeringChecklist" },
+      "description": "Enterprise Engineering HVAC, DG power, and PM checklists."
+    }
+  }
+}

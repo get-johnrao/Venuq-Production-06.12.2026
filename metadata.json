@@ -1,0 +1,8 @@
+{
+  "name": "Remix VenuQ-2.1",
+  "description": "Imported from GitHub: get-johnrao/VenuQ-2.1",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

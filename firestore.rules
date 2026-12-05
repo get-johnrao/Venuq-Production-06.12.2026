@@ -1,0 +1,784 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─── Core Primitive Helpers ─────────────────────────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUnitCode(code) {
+      return code is string && code.size() >= 2 && code.size() <= 12 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidShortStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBootstrappedSuperAdminEmail() {
+      return isVerified() &&
+        ('email' in request.auth.token &&
+         request.auth.token.email.lower() == 'get.johnrao@gmail.com');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrappedSuperAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasStaffProfile() {
+      return isVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function staffProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isAdmin() || (hasStaffProfile() && staffProfile().role == 'SuperAdmin');
+    }
+
+    function isUnitMember(unitCode) {
+      return isSuperAdmin() || (
+        hasStaffProfile() && (
+          staffProfile().assignedUnitCode == unitCode ||
+          staffProfile().assignedUnitCode == 'ALL' ||
+          ('authorizedUnits' in staffProfile() && staffProfile().authorizedUnits is list && unitCode in staffProfile().authorizedUnits) ||
+          ('editableUnits' in staffProfile() && staffProfile().editableUnits is list && unitCode in staffProfile().editableUnits)
+        )
+      );
+    }
+
+    function canEditUnit(unitCode) {
+      return isSuperAdmin() || (
+        hasStaffProfile() && (
+          'editableUnits' in staffProfile()
+            ? (staffProfile().editableUnits is list && unitCode in staffProfile().editableUnits)
+            : (staffProfile().assignedUnitCode == unitCode || staffProfile().assignedUnitCode == 'ALL')
+        )
+      );
+    }
+
+    function isUnitAdmin(unitCode) {
+      return isSuperAdmin() || (
+        canEditUnit(unitCode) &&
+        staffProfile().role == 'Admin'
+      );
+    }
+
+    function isUnitEditorOrAbove(unitCode) {
+      return isSuperAdmin() || (
+        canEditUnit(unitCode) &&
+        (staffProfile().role == 'Admin' || staffProfile().role == 'Editor' || staffProfile().role == 'SuperAdmin')
+      );
+    }
+
+    function isUnitCommenterOrAbove(unitCode) {
+      return isSuperAdmin() || (
+        canEditUnit(unitCode) &&
+        (staffProfile().role == 'Admin' || staffProfile().role == 'Editor' || staffProfile().role == 'Commenter' || staffProfile().role == 'SuperAdmin')
+      );
+    }
+
+    function isNotCollaborator(unitCode) {
+      return isSuperAdmin() || (
+        isUnitMember(unitCode) &&
+        staffProfile().role != 'Collaborator'
+      );
+    }
+
+    function canViewUnitFinancials(unitCode) {
+      return isSuperAdmin() || (
+        isUnitMember(unitCode) && (
+          staffProfile().role in ['SuperAdmin', 'Admin', 'Editor'] ||
+          (staffProfile().role == 'Commenter' && (
+            staffProfile().department == 'ACCOUNTS' ||
+            ('rights' in staffProfile() && staffProfile().rights is map && 'canViewFinancials' in staffProfile().rights && staffProfile().rights.canViewFinancials == true)
+          ))
+        )
+      );
+    }
+
+    function isAccountsOrEditorOrAbove(unitCode) {
+      return isSuperAdmin() || (
+        canEditUnit(unitCode) && (
+          staffProfile().role in ['SuperAdmin', 'Admin', 'Editor'] ||
+          (staffProfile().role == 'Commenter' && (
+            staffProfile().department == 'ACCOUNTS' ||
+            ('rights' in staffProfile() && staffProfile().rights is map && 'canViewFinancials' in staffProfile().rights && staffProfile().rights.canViewFinancials == true)
+          ))
+        )
+      );
+    }
+
+    function isDateSealed(unitCode, eventDate) {
+      return eventDate is string &&
+        eventDate.size() >= 8 &&
+        eventDate.size() <= 20 &&
+        exists(/databases/$(database)/documents/units/$(unitCode)/nightAudits/$(eventDate));
+    }
+
+    // ─── Entity Validation Helpers ──────────────────────────────────────────
+    function isValidRole(role) {
+      return role in ['SuperAdmin', 'Admin', 'Editor', 'Commenter', 'Collaborator'];
+    }
+
+    function isValidDept(dept) {
+      return dept in [
+        'CONSULTANT', 'MANAGEMENT', 'IT_OPS', 'BANQUET_SALES',
+        'FRONT_OFFICE', 'STORES', 'ACCOUNTS', 'SECURITY_PARKING',
+        'KITCHEN_PRODUCTION', 'FB_SERVICE', 'HOUSEKEEPING', 'ENGINEERING'
+      ];
+    }
+
+    function isValidUserPublic(data) {
+      return data.keys().hasAll(['uid', 'username', 'name', 'role', 'department', 'assignedUnitCode']) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'name', 'role', 'department', 'assignedUnitCode',
+          'authorizedUnits', 'editableUnits', 'isTierOverridden', 'roleTemplateId', 'roleTemplateName',
+          'designation', 'avatarUrl', 'bio', 'rights', 'mustChangePassword',
+          'inviteId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidShortStr(data.username, 2, 64) &&
+        isValidShortStr(data.name, 1, 100) &&
+        isValidRole(data.role) &&
+        isValidDept(data.department) &&
+        isValidUnitCode(data.assignedUnitCode) &&
+        (!('authorizedUnits' in data) || (data.authorizedUnits is list && data.authorizedUnits.size() <= 50 && (data.authorizedUnits.size() == 0 || data.authorizedUnits[0] is string))) &&
+        (!('editableUnits' in data) || (data.editableUnits is list && data.editableUnits.size() <= 50 && (data.editableUnits.size() == 0 || data.editableUnits[0] is string))) &&
+        (!('isTierOverridden' in data) || data.isTierOverridden is bool) &&
+        (!('roleTemplateId' in data) || isValidId(data.roleTemplateId)) &&
+        (!('roleTemplateName' in data) || isValidShortStr(data.roleTemplateName, 0, 120)) &&
+        (!('designation' in data) || isValidShortStr(data.designation, 0, 80)) &&
+        (!('avatarUrl' in data) || isValidShortStr(data.avatarUrl, 0, 50000)) &&
+        (!('bio' in data) || isValidShortStr(data.bio, 0, 500)) &&
+        (!('inviteId' in data) || isValidId(data.inviteId)) &&
+        (!('rights' in data) || data.rights is map);
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'pin']) &&
+        isValidId(data.uid) &&
+        isValidShortStr(data.email, 3, 120) &&
+        (!('phone' in data) || isValidShortStr(data.phone, 0, 40)) &&
+        (!('pin' in data) || isValidShortStr(data.pin, 0, 12));
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['id', 'email', 'username', 'name', 'role', 'department', 'assignedUnitCode']) &&
+        data.keys().hasOnly([
+          'id', 'email', 'username', 'name', 'role', 'department',
+          'assignedUnitCode', 'authorizedUnits', 'editableUnits', 'isTierOverridden',
+          'roleTemplateId', 'roleTemplateName', 'designation', 'rights',
+          'createdAt', 'createdBy'
+        ]) &&
+        isValidId(data.id) &&
+        isValidShortStr(data.email, 3, 120) &&
+        isValidShortStr(data.username, 2, 64) &&
+        isValidShortStr(data.name, 1, 100) &&
+        isValidRole(data.role) &&
+        isValidDept(data.department) &&
+        isValidUnitCode(data.assignedUnitCode) &&
+        (!('authorizedUnits' in data) || (data.authorizedUnits is list && data.authorizedUnits.size() <= 50 && (data.authorizedUnits.size() == 0 || data.authorizedUnits[0] is string))) &&
+        (!('editableUnits' in data) || (data.editableUnits is list && data.editableUnits.size() <= 50 && (data.editableUnits.size() == 0 || data.editableUnits[0] is string))) &&
+        (!('isTierOverridden' in data) || data.isTierOverridden is bool) &&
+        (!('roleTemplateId' in data) || isValidId(data.roleTemplateId)) &&
+        (!('roleTemplateName' in data) || isValidShortStr(data.roleTemplateName, 0, 120));
+    }
+
+    function isValidRolePresetTemplate(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'baseRole', 'department', 'rights', 'isActive']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'name', 'description', 'baseRole', 'department',
+          'rights', 'isSystemDefault', 'isActive', 'createdBy', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidShortStr(data.code, 1, 48) &&
+        isValidShortStr(data.name, 1, 100) &&
+        data.baseRole in ['Admin', 'Editor', 'Commenter', 'Collaborator'] &&
+        isValidDept(data.department) &&
+        data.rights is map &&
+        data.isActive is bool &&
+        (!('description' in data) || isValidShortStr(data.description, 0, 300)) &&
+        (!('isSystemDefault' in data) || data.isSystemDefault is bool) &&
+        (!('createdBy' in data) || isValidShortStr(data.createdBy, 0, 80)) &&
+        (!('updatedAt' in data) || isValidShortStr(data.updatedAt, 0, 64));
+    }
+
+    function isValidHotelUnit(data) {
+      return data.keys().hasAll(['code', 'name', 'status', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly([
+          'code', 'name', 'subtitle', 'address', 'city', 'phone', 'email',
+          'logoUrl', 'isSampleUnit', 'status', 'ownerUid', 'createdAt'
+        ]) &&
+        isValidUnitCode(data.code) &&
+        isValidShortStr(data.name, 1, 120) &&
+        data.status in ['Active', 'Inactive'] &&
+        isValidId(data.ownerUid) &&
+        isValidShortStr(data.createdAt, 10, 64) &&
+        (!('subtitle' in data) || isValidShortStr(data.subtitle, 0, 160)) &&
+        (!('address' in data) || isValidShortStr(data.address, 0, 300)) &&
+        (!('city' in data) || isValidShortStr(data.city, 0, 80)) &&
+        (!('phone' in data) || isValidShortStr(data.phone, 0, 40)) &&
+        (!('email' in data) || isValidShortStr(data.email, 0, 120));
+    }
+
+    function isValidVenue(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'name', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'name', 'areaSqFt', 'dimensions', 'ceilingHeight',
+          'preFunctionArea', 'defaultMg', 'maxCapacity', 'baseRental', 'layouts',
+          'status', 'description', 'amenities', 'floor', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.name, 1, 120) &&
+        data.status in ['Active', 'Inactive', 'Maintenance'];
+    }
+
+    function isValidEnquiry(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'refNo', 'eventDate', 'guestName', 'hallId', 'status', 'finalStatus']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'refNo', 'enquiryDate', 'guestName', 'companyName',
+          'billingAddress', 'gstin', 'businessSource', 'firstContactPerson',
+          'keyAccountManager', 'keyAccountManagerId', 'keyAccountManagerDepartment',
+          'keyAccountManagerMobile', 'keyAccountManagerEmail', 'accountHandler',
+          'accountHandlerId', 'accountHandlerMobile', 'accountHandlerEmail',
+          'eventDate', 'eventType', 'functionBanner', 'boardToRead', 'hallId', 'hallName',
+          'seatingArrangement', 'gPax', 'expPax', 'session', 'menu', 'menuCategory',
+          'rateBillingType', 'hallRent', 'inclusions', 'detailedInclusions', 'totalFocSavings',
+          'status', 'finalStatus', 'guestMobileMain', 'guestMobileBackup', 'email',
+          'quotedBaseRate', 'isAllInclusiveRate', 'allInclusiveRate', 'taxRatePercent',
+          'taxAmount', 'rateItems', 'finalBillValue', 'remarks', 'remarks1', 'remarks2',
+          'remarks3', 'followUps', 'followUp1Date', 'followUp2Date', 'followUp3Date',
+          'noFollowUpRequired', 'postponedDate', 'mgOverrideReason', 'lostReason',
+          'waitlistedReason', 'cancellationReason', 'cancelledReason', 'advanceAmount',
+          'advancePaidDate', 'balanceAmount', 'balancePaidDate', 'giftDeliveredDate',
+          'isWaitlisted', 'quotationSendHistory', 'secondaryHalls', 'beoDetails',
+          'beoSendHistory', 'fpDetails', 'fpSendHistory', 'paymentReceipts', 'invoices',
+          'advancePaidAmount', 'balanceDueAmount', 'isMuhurthamDate', 'muhurthamNotes',
+          'followUpPriority', 'tentativeHoldExpiresAt', 'focInclusions', 'inclusionsDiscountTotal',
+          'btcAuthorized', 'btcAuthorizedBy', 'btcAuthorizedAt', 'btcAuthorizationNotes',
+          'fpReleased', 'fpReleasedAt', 'fpReleasedBy', 'isFpPublished', 'fpPublishedAt', 'fpPublishedBy',
+          'changeRequest', 'hasRevisionAmendment', 'revisionCount', 'lastRevisionAt', 'lastRevisionBy',
+          'revisionSummary', 'invoicePrintedCount', 'invoiceFirstPrintedAt', 'invoiceLastPrintedAt',
+          'operationalLogs', 'executionStatus',
+          'createdAt', 'updatedAt', 'createdBy', 'updatedBy'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.refNo, 1, 32) &&
+        isValidShortStr(data.eventDate, 8, 20) &&
+        isValidShortStr(data.guestName, 1, 160) &&
+        isValidId(data.hallId) &&
+        isValidShortStr(data.status, 1, 64) &&
+        data.finalStatus in ['Tentative', 'Exclusive Lock', 'Confirmed', 'Completed', 'Archived', 'Postponed', 'Cancelled'] &&
+        (!('operationalLogs' in data) || (data.operationalLogs is list && data.operationalLogs.size() <= 200 && (data.operationalLogs.size() == 0 || data.operationalLogs[0] is map))) &&
+        (!('executionStatus' in data) || data.executionStatus is map);
+    }
+
+    function isValidPaymentReceipt(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'enquiryId', 'receiptNo', 'amount', 'date']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'enquiryId', 'enquiryRefNo', 'refNo', 'guestName',
+          'companyName', 'receiptNo', 'receiptNumber', 'amount', 'settlementMode',
+          'paymentMode', 'paymentType', 'date', 'paymentDate', 'transactionRef',
+          'bankName', 'notes', 'receivedBy', 'recordedBy', 'timestamp', 'recordedAt',
+          'status', 'sendHistory'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidId(data.enquiryId) &&
+        isValidShortStr(data.receiptNo, 1, 48) &&
+        data.amount is number && data.amount >= 0 &&
+        isValidShortStr(data.date, 8, 32);
+    }
+
+    function isValidTaxInvoice(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'enquiryId', 'invoiceNo', 'totalAmount']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'enquiryId', 'enquiryRefNo', 'refNo', 'guestName',
+          'companyName', 'billingAddress', 'gstin', 'invoiceNo', 'invoiceNumber',
+          'invoiceType', 'invoiceDate', 'dueDate', 'eventDate', 'hallName',
+          'lineItems', 'subtotal', 'cgstRate', 'cgstAmount', 'sgstRate', 'sgstAmount',
+          'igstAmount', 'taxTotal', 'totalAmount', 'grandTotal', 'advanceAdjusted',
+          'netPayable', 'balancePayable', 'sacCode', 'status', 'generatedBy',
+          'issuedAt', 'issuedBy', 'settledAt', 'printCount', 'firstPrintedAt',
+          'lastPrintedAt', 'lastPrintedBy', 'notes'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidId(data.enquiryId) &&
+        isValidShortStr(data.invoiceNo, 1, 48) &&
+        data.totalAmount is number && data.totalAmount >= 0;
+    }
+
+    function isValidCashierTally(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'date', 'totalCollection']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'tallyNo', 'cashierName', 'date', 'shift', 'counterNo',
+          'totalCash', 'totalCards', 'totalUPI', 'totalBank', 'totalBTC',
+          'totalCollection', 'receiptCount', 'reconciled', 'notes', 'timestamp'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.date, 8, 20) &&
+        data.totalCollection is number && data.totalCollection >= 0;
+    }
+
+    function isValidNightAudit(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'date', 'auditedBy', 'auditedAt']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'date', 'auditedAt', 'auditedBy', 'auditedByName',
+          'totalCollections', 'cashTotal', 'upiTotal', 'cardTotal', 'bankTotal',
+          'btcTotal', 'eventsCount', 'receiptsCount', 'notes'
+        ]) &&
+        isValidId(data.id) &&
+        isValidShortStr(data.date, 8, 20) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.auditedBy, 1, 128) &&
+        isValidShortStr(data.auditedAt, 8, 64);
+    }
+
+    function isValidChatMessage(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'channel', 'senderId', 'text', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'channel', 'senderId', 'senderName',
+          'senderRole', 'senderDept', 'senderAvatar', 'text', 'timestamp'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.channel, 1, 64) &&
+        isValidId(data.senderId) &&
+        data.senderId == request.auth.uid &&
+        isValidShortStr(data.text, 1, 2000) &&
+        isValidShortStr(data.timestamp, 8, 64);
+    }
+
+    function isValidAuditLog(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'systemTimestamp', 'userId', 'actionType']) &&
+        data.keys().hasOnly([
+          'id', 'unitCode', 'systemTimestamp', 'refNo', 'userId',
+          'fieldModified', 'previousValue', 'newValue', 'actionType'
+        ]) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.systemTimestamp, 8, 64) &&
+        isValidShortStr(data.userId, 1, 100) &&
+        data.actionType in ['CREATE', 'UPDATE', 'DELETE', 'LOCK_ACQUIRED', 'STATUS_CHANGE', 'SYNC', 'RESTORE'];
+    }
+
+    function isValidMasterDoc(data, unitCode, masterKey) {
+      return data.keys().hasAll(['unitCode', 'masterKey']) &&
+        data.keys().hasOnly(['unitCode', 'masterKey', 'items', 'settings', 'updatedAt', 'updatedBy']) &&
+        data.unitCode == unitCode &&
+        data.masterKey == masterKey;
+    }
+
+    function isValidVendor(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'vendorName', 'category', 'status']) &&
+        data.keys().hasOnly(['id', 'unitCode', 'vendorName', 'category', 'status', 'contactName', 'phone', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.vendorName, 1, 140) &&
+        isValidShortStr(data.category, 1, 64) &&
+        data.status in ['Active', 'Inactive'];
+    }
+
+    function isValidFinanceLedger(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'amount', 'status']) &&
+        data.keys().hasOnly(['id', 'unitCode', 'sacCode', 'amount', 'status', 'enquiryId', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        data.amount is number &&
+        isValidShortStr(data.status, 1, 32);
+    }
+
+    function isValidHrmRoster(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'eventDate', 'stewardsCount']) &&
+        data.keys().hasOnly(['id', 'unitCode', 'enquiryId', 'eventDate', 'stewardsCount', 'captainName', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.eventDate, 8, 20) &&
+        data.stewardsCount is number;
+    }
+
+    function isValidMaterialIndent(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'department', 'status']) &&
+        data.keys().hasOnly(['id', 'unitCode', 'enquiryId', 'department', 'status', 'notes', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidShortStr(data.department, 1, 48) &&
+        isValidShortStr(data.status, 1, 32);
+    }
+
+    function isValidEngineeringChecklist(data, unitCode) {
+      return data.keys().hasAll(['id', 'unitCode', 'hallId', 'status']) &&
+        data.keys().hasOnly(['id', 'unitCode', 'hallId', 'eventDate', 'status', 'preCoolAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.unitCode == unitCode &&
+        isValidId(data.hallId) &&
+        isValidShortStr(data.status, 1, 32);
+    }
+
+    // ─── Connection Health Test Document ────────────────────────────────────
+    // Founder CRM: isolated from property-level roles.
+    match /hotqube_enquiries/{id} {
+      allow get, list: if isBootstrappedSuperAdminEmail();
+      allow create, update: if isBootstrappedSuperAdminEmail() && isValidId(id) && incoming().id == id;
+    }
+
+    match /hotqube_quotations/{id} {
+      allow get, list: if isBootstrappedSuperAdminEmail();
+      allow create, update: if isBootstrappedSuperAdminEmail() && isValidId(id) && incoming().id == id;
+      allow delete: if isBootstrappedSuperAdminEmail() && isValidId(id);
+    }
+
+    match /hotqube_plan_settings/{id} {
+      allow get: if isBootstrappedSuperAdminEmail() && id == 'default';
+      allow create, update: if isBootstrappedSuperAdminEmail() && id == 'default' && incoming().id == id;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // ─── Global Admin, Staff Invite & User Identity Collections ─────────────
+    match /admins/{uid} {
+      allow get: if isVerified() && (request.auth.uid == uid || isSuperAdmin());
+      allow create, update, delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    match /roleTemplates/{templateId} {
+      allow get: if isVerified() && isValidId(templateId);
+      allow list: if isVerified();
+      allow create, update: if isSuperAdmin() && isValidId(templateId) && isValidRolePresetTemplate(incoming()) && incoming().id == templateId;
+      allow delete: if isSuperAdmin() && isValidId(templateId);
+    }
+
+    match /staffInvites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId) && (
+        isSuperAdmin() ||
+        existing().email.lower() == request.auth.token.email.lower() ||
+        isUnitAdmin(existing().assignedUnitCode)
+      );
+      allow list: if isVerified() && (
+        isSuperAdmin() ||
+        resource.data.email.lower() == request.auth.token.email.lower() ||
+        isUnitAdmin(resource.data.assignedUnitCode)
+      );
+      allow create: if isVerified() && isValidId(inviteId) && isValidStaffInvite(incoming()) &&
+        isUnitAdmin(incoming().assignedUnitCode) &&
+        (isSuperAdmin() || (
+          incoming().role in ['Editor', 'Commenter', 'Collaborator'] &&
+          (!('authorizedUnits' in incoming()) || incoming().authorizedUnits == [incoming().assignedUnitCode]) &&
+          (!('editableUnits' in incoming()) || incoming().editableUnits == [incoming().assignedUnitCode])
+        ));
+      allow update: if isVerified() && isValidId(inviteId) && isValidStaffInvite(incoming()) &&
+        isUnitAdmin(incoming().assignedUnitCode) &&
+        (isSuperAdmin() || (
+          existing().role in ['Editor', 'Commenter', 'Collaborator'] &&
+          incoming().role in ['Editor', 'Commenter', 'Collaborator'] &&
+          incoming().assignedUnitCode == existing().assignedUnitCode &&
+          (!('authorizedUnits' in incoming()) || incoming().authorizedUnits == [incoming().assignedUnitCode]) &&
+          (!('editableUnits' in incoming()) || incoming().editableUnits == [incoming().assignedUnitCode])
+        ));
+      allow delete: if isVerified() && isValidId(inviteId) && isUnitAdmin(existing().assignedUnitCode) &&
+        (isSuperAdmin() || existing().role in ['Editor', 'Commenter', 'Collaborator']);
+    }
+
+    match /users/{uid} {
+      allow get: if isVerified() && (request.auth.uid == uid || isUnitAdmin(existing().assignedUnitCode));
+      allow list: if isVerified() && resource.data.uid == request.auth.uid;
+      allow create: if isVerified() && isValidId(uid) && isValidUserPublic(incoming()) && (
+        isSuperAdmin() ||
+        (
+          request.auth.uid == uid &&
+          incoming().uid == request.auth.uid &&
+          (
+            (isBootstrappedSuperAdminEmail() && incoming().role == 'SuperAdmin') ||
+            (
+              incoming().role == 'Admin' &&
+              incoming().assignedUnitCode != 'ALL' &&
+              !exists(/databases/$(database)/documents/units/$(incoming().assignedUnitCode))
+            ) ||
+            (
+              'inviteId' in incoming() &&
+              isValidId(incoming().inviteId) &&
+              exists(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)) &&
+              get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.email.lower() == request.auth.token.email.lower() &&
+              incoming().role == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.role &&
+              incoming().department == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.department &&
+              incoming().assignedUnitCode == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.assignedUnitCode &&
+              (!('authorizedUnits' in get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data) ||
+               incoming().authorizedUnits == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.authorizedUnits) &&
+              (!('editableUnits' in get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data) ||
+               incoming().editableUnits == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.editableUnits) &&
+              (!('roleTemplateId' in get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data) ||
+               incoming().roleTemplateId == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.roleTemplateId) &&
+              (!('rights' in get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data) ||
+               incoming().rights == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.rights)
+            )
+          )
+        )
+      );
+      allow update: if isVerified() && isValidId(uid) && isValidUserPublic(incoming()) && (
+        isSuperAdmin() ||
+        (
+          isUnitAdmin(existing().assignedUnitCode) &&
+          existing().role in ['Editor', 'Commenter', 'Collaborator'] &&
+          incoming().role in ['Editor', 'Commenter', 'Collaborator'] &&
+          incoming().assignedUnitCode == existing().assignedUnitCode &&
+          (!('authorizedUnits' in existing()) ? !('authorizedUnits' in incoming()) : incoming().authorizedUnits == existing().authorizedUnits) &&
+          (!('editableUnits' in existing()) ? !('editableUnits' in incoming()) : incoming().editableUnits == existing().editableUnits)
+        ) ||
+        (request.auth.uid == uid &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().department == existing().department &&
+          incoming().assignedUnitCode == existing().assignedUnitCode &&
+          (!('rights' in existing()) ? !('rights' in incoming()) : incoming().rights == existing().rights) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'designation', 'avatarUrl', 'bio', 'mustChangePassword', 'updatedAt']))
+      );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+
+      match /private/info {
+        allow get: if isVerified() && (request.auth.uid == uid || isSuperAdmin());
+        allow create, update: if isVerified() && isValidUserPrivate(incoming()) && (
+          request.auth.uid == uid || isSuperAdmin()
+        ) && incoming().uid == uid;
+        allow delete: if isSuperAdmin();
+      }
+    }
+
+    // ─── Multi-Tenant Unit Hierarchy (/units/{unitCode}) ────────────────────
+    match /units/{unitCode} {
+      allow get: if isVerified() && isValidUnitCode(unitCode) && isUnitMember(unitCode);
+      allow list: if isVerified() && (isBootstrappedSuperAdminEmail() || resource.data.ownerUid == request.auth.uid || isUnitMember(resource.data.code));
+      allow create: if isVerified() && isValidUnitCode(unitCode) && isValidHotelUnit(incoming()) && (
+        isSuperAdmin() ||
+        (incoming().ownerUid == request.auth.uid && incoming().code == unitCode)
+      );
+      allow update: if isVerified() && isValidUnitCode(unitCode) && isValidHotelUnit(incoming()) && isUnitAdmin(unitCode) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().code == existing().code;
+      allow delete: if isSuperAdmin() && isValidUnitCode(unitCode);
+
+      // Unit Staff Directory (Admin & SuperAdmin provisioning; Admin capped at Tier 3 Editor)
+      match /staff/{staffId} {
+        allow get: if isVerified() && isValidId(staffId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.assignedUnitCode == unitCode && isUnitMember(unitCode);
+        allow create: if isVerified() && isValidId(staffId) && isUnitAdmin(unitCode) &&
+          isValidUserPublic(incoming()) && incoming().assignedUnitCode == unitCode &&
+          (isSuperAdmin() || incoming().role in ['Editor', 'Commenter', 'Collaborator']);
+        allow update: if isVerified() && isValidId(staffId) && isUnitAdmin(unitCode) &&
+          isValidUserPublic(incoming()) && incoming().assignedUnitCode == existing().assignedUnitCode &&
+          (isSuperAdmin() || (existing().role in ['Editor', 'Commenter', 'Collaborator'] && incoming().role in ['Editor', 'Commenter', 'Collaborator']));
+        allow delete: if isVerified() && isValidId(staffId) && isUnitAdmin(unitCode) &&
+          (isSuperAdmin() || existing().role in ['Editor', 'Commenter', 'Collaborator']);
+      }
+
+      // Banquet Venues / Halls
+      match /venues/{venueId} {
+        allow get: if isVerified() && isValidId(venueId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create, update: if isVerified() && isValidId(venueId) && isUnitAdmin(unitCode) && isValidVenue(incoming(), unitCode);
+        allow delete: if isVerified() && isValidId(venueId) && isUnitAdmin(unitCode);
+      }
+
+      // Enquiries & Bookings (5-Tier Partitioned Reads & Mutations)
+      match /enquiries/{enquiryId} {
+        allow get: if isVerified() && isValidId(enquiryId) && (
+          isNotCollaborator(unitCode) ||
+          (isUnitMember(unitCode) && (existing().isFpPublished == true || ('fpReleased' in existing() && existing().fpReleased == true)))
+        );
+        allow list: if isVerified() && resource.data.unitCode == unitCode && (
+          isNotCollaborator(unitCode) ||
+          (isUnitMember(unitCode) && (resource.data.isFpPublished == true || ('fpReleased' in resource.data && resource.data.fpReleased == true)))
+        );
+        allow create: if isVerified() && isValidId(enquiryId) && isUnitEditorOrAbove(unitCode) &&
+          isValidEnquiry(incoming(), unitCode);
+        allow update: if isVerified() && isValidId(enquiryId) && isValidEnquiry(incoming(), unitCode) && (
+          isSuperAdmin() ||
+          (
+            !isDateSealed(unitCode, existing().eventDate) &&
+            (
+              isUnitEditorOrAbove(unitCode) ||
+              (
+                isAccountsOrEditorOrAbove(unitCode) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'operationalLogs', 'executionStatus',
+                  'remarks', 'remarks1', 'remarks2', 'remarks3', 'followUps',
+                  'followUp1Date', 'followUp2Date', 'followUp3Date',
+                  'advanceAmount', 'advancePaidDate', 'advancePaidAmount',
+                  'balanceAmount', 'balancePaidDate', 'balanceDueAmount',
+                  'paymentReceipts', 'invoices', 'finalBillValue', 'status', 'finalStatus',
+                  'invoicePrintedCount', 'invoiceFirstPrintedAt', 'invoiceLastPrintedAt',
+                  'btcAuthorized', 'btcAuthorizedBy', 'btcAuthorizedAt', 'btcAuthorizationNotes',
+                  'updatedAt', 'updatedBy'
+                ])
+              ) ||
+              (
+                isUnitCommenterOrAbove(unitCode) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'operationalLogs', 'executionStatus',
+                  'remarks', 'remarks1', 'remarks2', 'remarks3', 'followUps',
+                  'followUp1Date', 'followUp2Date', 'followUp3Date',
+                  'updatedAt', 'updatedBy'
+                ])
+              ) ||
+              (
+                isUnitMember(unitCode) &&
+                (existing().isFpPublished == true || ('fpReleased' in existing() && existing().fpReleased == true)) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'executionStatus', 'fpDetails', 'beoDetails', 'updatedAt', 'updatedBy'
+                ])
+              )
+            )
+          )
+        );
+        allow delete: if isVerified() && isValidId(enquiryId) && isUnitAdmin(unitCode) &&
+          (isSuperAdmin() || !isDateSealed(unitCode, existing().eventDate));
+      }
+
+      // Commercial & Financial Subcollections (Restricted to Tiers 1-3 + Tier 4 Accounts)
+      match /payments/{receiptId} {
+        allow get: if isVerified() && isValidId(receiptId) && canViewUnitFinancials(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && canViewUnitFinancials(unitCode);
+        allow create: if isVerified() && isValidId(receiptId) && isAccountsOrEditorOrAbove(unitCode) &&
+          isValidPaymentReceipt(incoming(), unitCode) &&
+          !isDateSealed(unitCode, incoming().date);
+        allow update: if isVerified() && isValidId(receiptId) && isUnitAdmin(unitCode) &&
+          isValidPaymentReceipt(incoming(), unitCode);
+        allow delete: if isSuperAdmin() && isValidId(receiptId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow get: if isVerified() && isValidId(invoiceId) && canViewUnitFinancials(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && canViewUnitFinancials(unitCode);
+        allow create: if isVerified() && isValidId(invoiceId) && isAccountsOrEditorOrAbove(unitCode) &&
+          isValidTaxInvoice(incoming(), unitCode);
+        allow update: if isVerified() && isValidId(invoiceId) && isValidTaxInvoice(incoming(), unitCode) && (
+          isSuperAdmin() ||
+          (isUnitAdmin(unitCode) && existing().status != 'Settled' && existing().status != 'Void') ||
+          (isAccountsOrEditorOrAbove(unitCode) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'printCount', 'firstPrintedAt', 'lastPrintedAt', 'lastPrintedBy'
+            ]))
+        );
+        allow delete: if isSuperAdmin() && isValidId(invoiceId);
+      }
+
+      match /cashierTallies/{tallyId} {
+        allow get: if isVerified() && isValidId(tallyId) && canViewUnitFinancials(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && canViewUnitFinancials(unitCode);
+        allow create, update: if isVerified() && isValidId(tallyId) && isAccountsOrEditorOrAbove(unitCode) &&
+          isValidCashierTally(incoming(), unitCode);
+        allow delete: if isSuperAdmin() && isValidId(tallyId);
+      }
+
+      // Night Audit Terminal Seals
+      match /nightAudits/{auditDate} {
+        allow get: if isVerified() && isValidShortStr(auditDate, 8, 20) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create: if isVerified() && isValidShortStr(auditDate, 8, 20) && isUnitAdmin(unitCode) &&
+          isValidNightAudit(incoming(), unitCode) && incoming().date == auditDate;
+        allow update, delete: if isSuperAdmin() && isValidShortStr(auditDate, 8, 20);
+      }
+
+      // Inter-Departmental Chat (All 12 Departments)
+      match /chatMessages/{messageId} {
+        allow get: if isVerified() && isValidId(messageId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create: if isVerified() && isValidId(messageId) && isUnitMember(unitCode) &&
+          isValidChatMessage(incoming(), unitCode);
+        allow update, delete: if isSuperAdmin() && isValidId(messageId);
+      }
+
+      // Immutable Audit Logs
+      match /auditLogs/{logId} {
+        allow get: if isVerified() && isValidId(logId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create: if isVerified() && isValidId(logId) && isUnitMember(unitCode) &&
+          isValidAuditLog(incoming(), unitCode);
+        allow update, delete: if false;
+      }
+
+      // 11 Property Masters & Quotation / Proforma Settings
+      match /masters/{masterKey} {
+        allow get: if isVerified() && isValidId(masterKey) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create, update: if isVerified() && isValidId(masterKey) && isUnitAdmin(unitCode) &&
+          isValidMasterDoc(incoming(), unitCode, masterKey);
+        allow delete: if isSuperAdmin() && isValidId(masterKey);
+      }
+
+      // ─── Enterprise Roadmap Modules (Schema & RBAC Reserved) ──────────────
+      match /vendors/{vendorId} {
+        allow get: if isVerified() && isValidId(vendorId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create, update: if isVerified() && isValidId(vendorId) && isUnitCommenterOrAbove(unitCode) &&
+          isValidVendor(incoming(), unitCode);
+        allow delete: if isUnitAdmin(unitCode) && isValidId(vendorId);
+      }
+
+      match /financeLedgers/{ledgerId} {
+        allow get: if isVerified() && isValidId(ledgerId) && canViewUnitFinancials(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && canViewUnitFinancials(unitCode);
+        allow create, update: if isVerified() && isValidId(ledgerId) && isAccountsOrEditorOrAbove(unitCode) &&
+          isValidFinanceLedger(incoming(), unitCode);
+        allow delete: if isSuperAdmin() && isValidId(ledgerId);
+      }
+
+      match /hrmRosters/{rosterId} {
+        allow get: if isVerified() && isValidId(rosterId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create, update: if isVerified() && isValidId(rosterId) && canEditUnit(unitCode) &&
+          isValidHrmRoster(incoming(), unitCode);
+        allow delete: if isUnitAdmin(unitCode) && isValidId(rosterId);
+      }
+
+      match /materialIndents/{indentId} {
+        allow get: if isVerified() && isValidId(indentId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create, update: if isVerified() && isValidId(indentId) && canEditUnit(unitCode) &&
+          isValidMaterialIndent(incoming(), unitCode);
+        allow delete: if isUnitAdmin(unitCode) && isValidId(indentId);
+      }
+
+      match /engineeringChecklists/{checklistId} {
+        allow get: if isVerified() && isValidId(checklistId) && isUnitMember(unitCode);
+        allow list: if isVerified() && resource.data.unitCode == unitCode && isUnitMember(unitCode);
+        allow create, update: if isVerified() && isValidId(checklistId) && canEditUnit(unitCode) &&
+          isValidEngineeringChecklist(incoming(), unitCode);
+        allow delete: if isUnitAdmin(unitCode) && isValidId(checklistId);
+      }
+    }
+  }
+}
